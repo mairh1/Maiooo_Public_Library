@@ -9,7 +9,6 @@
 | `fsm.h` | 公共 API：类型定义、实例结构体、内联查询函数 |
 | `fsm.c` | 核心实现：初始化、事件派发、状态切换 |
 | `fsm_conf.h` | 全部配置宏：功能裁剪开关，可 `-D` 覆盖 |
-| `test_fsm.c` | 主机端单元测试（仅依赖标准库，可选编译） |
 
 ## 设计要点
 
@@ -125,20 +124,6 @@ entry / exit 动作表、切换钩子与 `fsm_run_entry()` 的用法见 `fsm.h` 
 ## 集成方法
 
 将 `fsm.h`、`fsm.c`、`fsm_conf.h` 三个文件加入工程（或仅添加 include 路径并把 `fsm.c` 加入编译），无其它依赖。需要裁剪特性时改 `fsm_conf.h` 或加 `-D`，不要改 `fsm.c`。
-
-## 测试
-
-`test_fsm.c` 是主机端单元测试，覆盖正常转移、未处理事件、同状态切换、entry 补执行、回调 / 处理函数重入拦截、非法参数与未初始化实例等场景。
-
-```sh
-# 默认配置
-gcc -std=c99 -Wall -Wextra -Wpedantic -I. test_fsm.c fsm.c -o test_fsm && ./test_fsm
-
-# 全裁剪配置
-gcc -std=c99 -Wall -Wextra -Wpedantic -DFSM_CFG_USE_ENTRY_EXIT=0 \
-    -DFSM_CFG_USE_HOOK=0 -DFSM_CFG_USE_PREV_STATE=0 \
-    test_fsm.c fsm.c -o test_fsm_min && ./test_fsm_min
-```
 
 ## 设计约束与注意事项
 
