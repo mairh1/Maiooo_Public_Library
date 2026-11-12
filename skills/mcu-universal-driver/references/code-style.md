@@ -70,14 +70,24 @@ uint16_t g_adc_buffer[ADC_BUFFER_SIZE];
 ❌ PascalCase 且无后缀：
 
 ```c
-typedef enum { ... } LedId;
+typedef enum
+{
+    ...
+} LedId;
 ```
 
 ✅：
 
 ```c
-typedef enum { ... } led_state_t;
-typedef struct { ... } led_handle_t;
+typedef enum
+{
+    ...
+} led_state_t;
+
+typedef struct
+{
+    ...
+} led_handle_t;
 ```
 
 > 公共 API 类型重命名会波及所有调用点——先列出影响面征询用户，确认后再改。
@@ -169,7 +179,16 @@ default:
 }
 ```
 
-修复时**整个文件统一**，不允许函数间混用。
+`extern "C"` 块的 `{` 同样单独成行，不写 `extern "C" {`：
+
+```c
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+```
+
+Allman 适用于全部代码——函数、控制语句、`extern "C"`、枚举 / 结构体定义、初始化列表与 `case` 块；模板与示例代码同样受约束。修复时**整个文件统一**，不允许函数间混用。
 
 ### S2.2 缩进与列宽
 

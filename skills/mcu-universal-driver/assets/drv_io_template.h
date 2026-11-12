@@ -18,7 +18,8 @@
 #include "drv_xxx_conf.h"
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 /* ══════════════════════════ 移植层返回码 ══════════════════════════ */
