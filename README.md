@@ -16,6 +16,7 @@ Public_Library/
 │   ├── MAX17260_Driver/       # MAX17260 ModelGauge m5 EZ 电量计驱动
 │   └── RGB_Driver/            # WS2812 类可寻址 RGB LED 驱动
 ├── middleware/                # 与硬件无关的通用中间件
+│   ├── button/                # 单按键事件库（单击/双击/长按）
 │   ├── fsm/                   # 查表法有限状态机框架
 │   ├── sort/                  # 冒泡排序算法（多类型）
 │   ├── uart_ring/             # 串口收发环形缓冲中间件
@@ -38,6 +39,7 @@ Public_Library/
 - **driver/DRV2605L_Driver**：DRV2605L ERM/LRA 触觉电机通用驱动，I2C 接口（7 位地址 0x5A），支持 ROM 波形序列、RTP 实时播放、执行器/库/模式配置与原始寄存器访问，纯 C99、可多实例。
 - **driver/MAX17260_Driver**：MAX17260 1 节锂电 ModelGauge m5 EZ 电量计通用驱动，I2C 接口（7 位地址 0x36/0x0D，16 位寄存器），支持测量/平均/最大最小读取、Model m5 EZ 一站式配置、四组告警窗口与寄存器级原始访问，纯 C99 定点运算，可多实例。
 - **driver/RGB_Driver**：WS2812 类可寻址 RGB LED 通用驱动（RGB/GRB 字节序，HSV 与呼吸/彩虹等效果可裁剪），位时序编码由移植层承担，纯 C99 零平台依赖，可多实例。
+- **middleware/button**：定时器驱动的单按键事件库（单击 / 双击 / 长按），时间戳消抖、回绕安全、上电保护，实例仅 16 字节 RAM，双击 / 长按支持编译期裁剪，纯 C99 零平台依赖，可多实例，ISR 内可直调。
 - **middleware/fsm**：基于查表法的轻量级 FSM 框架，配置与实例分离（实例仅 8 字节 RAM），entry / exit 动作、切换钩子与上一状态回退支持编译期裁剪，纯 C99 零平台依赖。
 - **middleware/sort**：多类型冒泡排序（int / uint16_t / uint32_t），支持升序 / 降序与提前终止优化。
 - **middleware/uart_ring**：串口收发环形缓冲中间件，RX / TX 双环 + 中断协作函数（SPSC 无锁），支持 TXE 中断自动泵发送（吐空自动关断），异步 TX、溢出统计、裸环工具面支持编译期裁剪，纯 C99 零平台依赖，可多实例。
