@@ -4,15 +4,14 @@
  * @details 核心只管理像素和时间驱动效果，底层数据发送由 rgbled_io_t
  *          回调注入。该库不兼容或依赖 NeoPixel、FastLED、WS2812FX。
  * @author  Maiooo
- * @version 1.1.0
- * @date    2026-08-29
+ * @version 1.2.0
+ * @date    2026-11-27
  * @note    所有 API 运行于线程上下文，禁止在 ISR 中调用。
  */
 
 #ifndef RGBLED_H
 #define RGBLED_H
 
-#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -92,7 +91,8 @@ typedef struct rgbled_dev
  * @param   io       底层回调集合，write 必选，其余按需提供。
  * @param   io_ctx   透传给 io 回调的总线上下文，无需要可为 NULL。
  * @retval  RGBLED_OK          初始化成功。
- * @retval  RGBLED_ERR_PARAM   dev/pixels/io 为 NULL 或 count 为 0。
+ * @retval  RGBLED_ERR_PARAM   dev/pixels/io 为 NULL、count 为 0，或
+ *                             io->lock 与 io->unlock 未成对提供。
  */
 rgbled_result_t rgbled_init(rgbled_dev_t *dev, rgbled_color_t *pixels,
                             uint16_t count, const rgbled_io_t *io,
@@ -100,8 +100,9 @@ rgbled_result_t rgbled_init(rgbled_dev_t *dev, rgbled_color_t *pixels,
 
 /**
  * @brief   复位设备实例：清除初始化标志并停止、解绑特效。
- * @details 不触碰像素缓冲内容，也不操作底层硬件；实例可重新
- *          rgbled_init() 复用。
+ * @details 不触碰像素缓冲、绑定信息与底层硬件；清除初始化标志、解绑
+ *          特效，并把最近 io 错误复位为 OK。实例可重新 rgbled_init()
+ *          复用。
  * @param   dev  设备句柄，允许 NULL。
  * @retval  RGBLED_OK          已复位。
  * @retval  RGBLED_ERR_PARAM   dev 为 NULL。
@@ -241,6 +242,7 @@ rgbled_result_t rgbled_stop_effect(rgbled_dev_t *dev);
  */
 rgbled_result_t rgbled_update(rgbled_dev_t *dev, uint32_t now_ms);
 
+#if RGBLED_ENABLE_EFFECT_STATIC
 /**
  * @brief   参考特效：静态显示 effect_ctx 指向的颜色。
  * @details 每帧把全部灯珠填充为同一颜色，不随时间变化。
@@ -254,12 +256,15 @@ rgbled_result_t rgbled_update(rgbled_dev_t *dev, uint32_t now_ms);
  */
 rgbled_result_t rgbled_effect_static(rgbled_dev_t *dev, uint32_t now_ms,
                                      uint32_t elapsed_ms, void *effect_ctx);
+#endif
 
+#if RGBLED_ENABLE_EFFECT_BREATHE
 /**
- * @brief   参考特效：以 2 秒周期呼吸显示 effect_ctx 指向的颜色。
- * @details 亮度取三角波：前 1000ms 自 0 线性升至 255，后 1000ms
- *          线性回落，相位由 now_ms 对 2000 取模得到，不依赖
- *          elapsed_ms。
+ * @brief   参考特效：以 2 秒周期呼吸显示 effect_ctx 指向的颜色（legacy 入口）。
+ * @details ctx 必须指向 rgbled_color_t（NULL 报参数错误），周期固定 2000ms，
+ *          亮度取三角波，行为与 1.1.0 逐位一致。需要可调周期请改用
+ *          rgbled_effect_breathe_ex（见 rgbled_effects.h，接收
+ *          rgbled_breathe_params_t* 或 NULL）。
  * @param   dev         已初始化的设备句柄。
  * @param   now_ms      当前时基（毫秒），决定呼吸相位。
  * @param   elapsed_ms  距上一帧的毫秒数，本特效不使用。
@@ -270,24 +275,34 @@ rgbled_result_t rgbled_effect_static(rgbled_dev_t *dev, uint32_t now_ms,
  */
 rgbled_result_t rgbled_effect_breathe(rgbled_dev_t *dev, uint32_t now_ms,
                                       uint32_t elapsed_ms, void *effect_ctx);
+#endif
 
+#if RGBLED_ENABLE_EFFECT_RAINBOW && RGBLED_ENABLE_HSV
 /**
- * @brief   参考特效：整条灯带流动彩虹。
- * @details 以 now_ms/20 生成整带公共色相偏移（约 12.75 圈/秒的
- *          8 位相位步进），灯珠 index 的色相再偏移 (index*256)/count，
- *          饱和度与明度固定 255，经整数 HSV 换算写入像素缓冲。
+ * @brief   参考特效：整条灯带流动彩虹（可参数化）。
+ * @details effect_ctx=NULL 时与 legacy 行为一致（等价 step_ms=20）；否则
+ *          指向 rgbled_rainbow_params_t 可调速。色相经整数 HSV 换算写入
+ *          像素缓冲。RGBLED_ENABLE_HSV=0 时本特效声明与实现一并裁剪。
  * @param   dev         已初始化的设备句柄。
  * @param   now_ms      当前时基（毫秒），决定流动相位。
  * @param   elapsed_ms  距上一帧的毫秒数，本特效不使用。
- * @param   effect_ctx  本特效不使用，可为 NULL。
+ * @param   effect_ctx  NULL 或指向 rgbled_rainbow_params_t。
  * @retval  RGBLED_OK             填充成功。
  * @retval  RGBLED_ERR_PARAM      dev 为 NULL。
  * @retval  RGBLED_ERR_NOT_READY  实例未初始化。
- * @retval  RGBLED_ERR_NOT_SUPPORTED  conf 关闭 RGBLED_ENABLE_HSV。
  */
 rgbled_result_t rgbled_effect_rainbow(rgbled_dev_t *dev, uint32_t now_ms,
                                       uint32_t elapsed_ms, void *effect_ctx);
 #endif
+
+/* 扩展特效参数类型、特效 ID 注册表与新增特效声明（自动包含）。 */
+#include "rgbled_effects.h"
+
+#if RGBLED_ENABLE_CTRL
+/* 通讯命令分发模块（无协议层，自动包含）。 */
+#include "rgbled_ctrl.h"
+#endif
+#endif /* RGBLED_ENABLE_EFFECTS */
 
 /* ══════════════════════════════════════════════════════════════════════════
  * 公共 API：颜色工具（纯计算，不依赖设备实例）
