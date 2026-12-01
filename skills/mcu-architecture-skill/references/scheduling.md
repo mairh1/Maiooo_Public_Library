@@ -13,27 +13,21 @@
 ## 2. 混合调度架构设计
 
 ### 2.1 任务时间片调度表
-时间片调度器通过静态任务数组管理周期任务，消耗极少 RAM（每个任务仅需约 8~12 字节）：
+时间片调度器通过静态任务数组管理周期任务，任务项直接复用 `templates/scheduler.h` 中的 `Sched_Task_t`（每个任务约 8~12 字节）：
 
 ```c
-typedef struct
-{
-    void (*task_func)(void);  /**< 任务函数指针 */
-    uint32_t interval_ms;     /**< 执行周期 (毫秒) */
-    uint32_t last_run_tick;   /**< 上次执行的时间戳 */
-} Task_Item_t;
-
-static Task_Item_t s_task_table[] = {
-    { Task_KeyScan,       10,  0 },  /* 10ms 扫描一次按键 */
-    { Task_SensorRead,   200,  0 },  /* 200ms 采集一次传感器数据 */
-    { Task_DisplayFlush,  50,  0 },  /* 50ms 刷新一次显示界面 */
-    { Task_EventDispatch,  0,  0 },  /* 0ms 表示每次循环都检查（事件队列处理） */
+static Sched_Task_t s_task_table[] = {
+    { Task_KeyScan,        10,  0 },  /* 10ms 扫描一次按键 */
+    { Task_SensorRead,    200,  0 },  /* 200ms 采集一次传感器数据 */
+    { Task_DisplayFlush,   50,  0 },  /* 50ms 刷新一次显示界面 */
+    { Task_EventDispatch,  0,  0 },  /* 0ms 表示每次主循环都执行（事件队列处理） */
 };
+
+#define TASK_COUNT    (sizeof(s_task_table) / sizeof(s_task_table[0]))
 ```
 
 ### 2.2 事件队列（Event Queue）
-事件驱动负责在前台中断与后台任务之间搭起桥梁。
-中断处理函数（ISR）只负责创建事件并压入队列：
+事件驱动负责在前台中断与后台任务之间搭起桥梁。事件对象直接复用 `Scheduler_PostEvent` / `Scheduler_GetEvent` 的 `Sched_Event_t`，`id` 字段承载事件类型：
 
 ```c
 typedef enum
@@ -43,12 +37,6 @@ typedef enum
     EVENT_UART_PACKET_READY,
     EVENT_BATTERY_LOW,
 } Event_Id_t;
-
-typedef struct
-{
-    Event_Id_t id;
-    uint32_t    param;  /**< 携带的简短参数（如按键键值、缓冲区长度） */
-} Event_t;
 ```
 
 #### 中断中投递：
@@ -56,8 +44,8 @@ typedef struct
 void EXTI0_IRQHandler(void)
 {
     EXTI_ClearFlag();
-    Event_t evt = { .id = EVENT_KEY_CLICK, .param = KEY_USER };
-    EventQueue_Post(&evt); // 极短耗时，立即退出中断
+    Sched_Event_t evt = { .id = EVENT_KEY_CLICK, .param = KEY_USER };
+    (void)Scheduler_PostEvent(evt); /* 队列满返回 false：事件被丢弃，调用方可统计/上报 */
 }
 ```
 
@@ -65,8 +53,8 @@ void EXTI0_IRQHandler(void)
 ```c
 void Task_EventDispatch(void)
 {
-    Event_t evt;
-    while (EventQueue_Get(&evt))
+    Sched_Event_t evt;
+    while (Scheduler_GetEvent(&evt))
     {
         switch (evt.id)
         {
@@ -82,6 +70,33 @@ void Task_EventDispatch(void)
     }
 }
 ```
+
+### 2.3 主循环最小接线
+
+```c
+#include "scheduler.h"
+
+extern void Bsp_Init(void); /* 时钟、引脚、1ms SysTick 初始化 */
+
+int main(void)
+{
+    Bsp_Init();
+    Scheduler_Init(s_task_table, (uint8_t)TASK_COUNT);
+
+    for (;;)
+    {
+        Scheduler_Run();
+    }
+}
+
+/* 1ms SysTick 中断服务函数 */
+void SysTick_Handler(void)
+{
+    Scheduler_TickInc();
+}
+```
+
+ISR 与主循环之间只通过 `Scheduler_PostEvent` / `Scheduler_GetEvent` 交换事件，ISR 内不得直接执行业务逻辑。
 
 ---
 
@@ -106,7 +121,7 @@ void Task_SensorRead(void)
     {
         case SENSOR_STATE_IDLE:
             Sensor_SendStartCommand();
-            s_start_tick = SysTick_GetTick();
+            s_start_tick = Scheduler_GetTick();
             s_state = SENSOR_STATE_WAITING_DATA;
             break;
 
@@ -116,7 +131,7 @@ void Task_SensorRead(void)
                 Sensor_ReadValue();
                 s_state = SENSOR_STATE_IDLE;
             }
-            else if (SysTick_GetTick() - s_start_tick > 500) /* 500ms 超时 */
+            else if ((Scheduler_GetTick() - s_start_tick) > 500U) /* 500ms 超时 */
             {
                 Sensor_HandleTimeout();
                 s_state = SENSOR_STATE_IDLE;

@@ -45,18 +45,21 @@ void Scheduler_Init(Sched_Task_t *tasks, uint8_t task_count);
 
 /**
  * @brief 在 SysTick 1ms 中断中调用，维护系统时间基准
+ * @note  仅允许在 SysTick 中断中调用，不得在任务中直接调用。
  */
 void Scheduler_TickInc(void);
 
 /**
  * @brief 获取系统从启动至今的毫秒数
+ * @note  32 位 MCU 上为单次原子读取；8 位 MCU 读取期间可能被 SysTick 打断，
+ *        如需严格一致请用临界区包裹。
  */
 uint32_t Scheduler_GetTick(void);
 
 /**
  * @brief 向事件队列投递一个事件（可在 ISR 中安全调用）
  * @param event 待投递事件
- * @return true 投递成功; false 队列已满
+ * @return true 投递成功; false 队列已满（当前策略为丢弃新事件，调用方可统计溢出）
  */
 bool Scheduler_PostEvent(Sched_Event_t event);
 

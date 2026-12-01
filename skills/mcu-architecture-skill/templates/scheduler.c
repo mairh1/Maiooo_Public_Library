@@ -17,7 +17,7 @@ static volatile uint8_t  s_eq_tail = 0;
 void Scheduler_Init(Sched_Task_t *tasks, uint8_t task_count)
 {
     s_task_table = tasks;
-    s_task_count = task_count;
+    s_task_count = (tasks != (void *)0) ? task_count : 0;
     s_system_ticks = 0;
     s_eq_head = 0;
     s_eq_tail = 0;
@@ -43,7 +43,7 @@ bool Scheduler_PostEvent(Sched_Event_t event)
     uint8_t next_head = (s_eq_head + 1) % SCHED_EVENT_QUEUE_SIZE;
     if (next_head == s_eq_tail)
     {
-        return false; /* 队列已满 */
+        return false; /* 队列已满：丢弃新事件，调用方可统计溢出 */
     }
 
     s_event_queue[s_eq_head] = event;

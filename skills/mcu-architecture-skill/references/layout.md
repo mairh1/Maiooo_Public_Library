@@ -21,7 +21,10 @@
   - `bsp/`：板级支持包，包括特定电路板的引脚映射（`bsp_pinmap.h`）、电源控制、板级外设挂载；
   - `driver/`：外设驱动，按控制器独立分类（如 `driver/uart`、`driver/w25qxx`）；
   - `middleware/`：通用算法与数据结构，与具体硬件 0 关联（如环形队列、调度器、数据帧解包）；
-  - `config/`：全局纯宏配置（宏定义、类型别名），不包含实际变量或可执行代码。
+  - `config/`：全局纯宏配置（宏定义、类型别名），不包含实际变量或可执行代码。目录下**至少**包含以下两个头文件：
+    - `config_global.h`：系统参数、全局宏定义、纯类型声明；
+    - `config_version.h`：固件版本信息描述（固件版本号、构建日期、Git 提交号等），仅使用 `#define` 宏。
+  - **config 隔离约束**：`config/` 头文件必须平台无关，仅允许包含 C 标准库头（`stdint.h`/`stdbool.h`/`stddef.h` 等），严禁包含 `vendor/`、芯片外设头或 `bsp/`；不得定义变量或函数。
 
 ---
 
@@ -32,7 +35,7 @@
 ```text
 app/          -----> 可以包含 bsp/, middleware/, config/
 bsp/          -----> 可以包含 driver/, vendor/, config/
-driver/       -----> 可以包含 driver_port.h, vendor/, config/ (绝对禁止包含 bsp/)
+driver/       -----> 可以包含 <module>_port.h, vendor/, config/ (绝对禁止包含 bsp/)
 middleware/   -----> 只能包含自身抽象接口与 config/ (绝对禁止包含 driver/, bsp/, vendor/)
 ```
 

@@ -6,7 +6,7 @@
 
 1. **消除代码耦合**：业务逻辑、板级硬件接线、芯片外设寄存器彻底解耦。
 2. **解决系统假死**：全面消灭无超时死循环（`while (flag == 0)`）与长延时阻塞。
-3. **保证代码可维护**：两轨布局、Allman/大括号规范、模块对象化封装。
+3. **保证代码可维护**：两轨布局、Allman 大括号与 `<模块>_<动词>` 命名、模块对象化封装（详见 `SKILL.md` §7 编码约定）。
 4. **提升代码复用率**：更换单片机平台（如从 STM32 迁移至 GD32/CH32/ESP32）时，上层业务与通用驱动零改动。
 
 ---
@@ -24,8 +24,10 @@ mcu-architecture-skill/
 │   └── safety-rules.md       # 防御式编程：超时、中断与内存红线
 └── templates/                # 开箱即用的 C 语言通用组件
     ├── scheduler.h/.c        # 轻量级时间片调度器与事件队列实现
-    ├── ringbuffer.h          # 无锁单读单写（SPSC）环形缓冲区
-    └── driver_template.h/.c  # 符合 Driver-Port 规范的标准外设驱动模板
+    ├── ringbuffer.h          # SPSC 环形缓冲区（32 位平台可无锁）
+    ├── driver_template.h/.c  # 符合 Driver-Port 规范的标准外设驱动模板
+    ├── config_global.h       # 系统参数、全局宏与纯类型声明模板
+    └── config_version.h      # 固件版本信息描述模板
 ```
 
 ---
@@ -35,9 +37,11 @@ mcu-architecture-skill/
 1. **建立两轨目录**：
    - 将原厂 HAL/标准库/启动文件归入 `vendor/`，保持其原始命名与文件结构，只读使用。
    - 创建 `app/`、`bsp/`、`driver/`、`middleware/`、`config/` 等项目轨目录。
+   - `config/` 下**至少**创建 `config_global.h`（系统参数、全局宏定义、纯类型声明）与 `config_version.h`（固件版本信息描述）。
 2. **引入核心基础组件**：
    - 复制 `templates/scheduler.h/.c` 到 `middleware/scheduler/`。
    - 复制 `templates/ringbuffer.h` 到 `middleware/ringbuffer/`。
+   - 复制 `templates/config_global.h`、`templates/config_version.h` 到 `config/` 并按项目填写。
 3. **实现板级引脚与时钟初始化**：
    - 在 `bsp/bsp_pinmap.h` 中集中管理所有 GPIO 引脚定义。
    - 在 `bsp/bsp_init.c` 中初始化系统滴答定时器（SysTick 1ms）并调用外设初始化。

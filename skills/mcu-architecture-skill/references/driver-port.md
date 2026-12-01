@@ -57,14 +57,16 @@ typedef struct
     uint8_t width;                  /**< 屏幕宽度 */
     uint8_t height;                 /**< 屏幕高度 */
     uint8_t is_initialized;
-} Oled_Device_t;
+} Oled_Driver_t;
 
-int  Oled_Init(Oled_Device_t *dev, const Oled_Port_Ops_t *ops);
-void Oled_Clear(Oled_Device_t *dev);
-void Oled_ShowChar(Oled_Device_t *dev, uint8_t x, uint8_t y, char chr);
+Drv_Status_t Oled_Init(Oled_Driver_t *dev, const Oled_Port_Ops_t *ops);
+void         Oled_Clear(Oled_Driver_t *dev);
+void         Oled_ShowChar(Oled_Driver_t *dev, uint8_t x, uint8_t y, char chr);
 
 #endif
 ```
+
+> 统一约定：所有驱动公共接口返回 `Drv_Status_t`（`0` 成功、负值失败），定义在 `driver/driver_status.h`（`templates/driver_template.h` 给出等价定义）；类型命名为 `<模块>_t`，操作集为 `<模块>_Port_Ops_t`。
 
 ### 2.2 在板级支持包（BSP）中注入实现
 
@@ -79,6 +81,8 @@ static void Bsp_Oled_SetCS(uint8_t level)
     HAL_GPIO_WritePin(OLED_CS_GPIO_PORT, OLED_CS_PIN, level ? GPIO_PIN_SET : GPIO_PIN_RESET);
 }
 
+/* Bsp_Oled_SetDC / Bsp_Oled_SetRst / Bsp_Spi_WriteByte / Bsp_DelayMs 实现方式同理，此处省略 */
+
 static const Oled_Port_Ops_t s_oled_ops = {
     .set_cs     = Bsp_Oled_SetCS,
     .set_dc     = Bsp_Oled_SetDC,
@@ -87,11 +91,11 @@ static const Oled_Port_Ops_t s_oled_ops = {
     .delay_ms   = Bsp_DelayMs,
 };
 
-static Oled_Device_t g_main_screen;
+static Oled_Driver_t g_main_screen;
 
 void Bsp_Oled_Init(void)
 {
-    Oled_Init(&g_main_screen, &s_oled_ops);
+    (void)Oled_Init(&g_main_screen, &s_oled_ops);
 }
 ```
 

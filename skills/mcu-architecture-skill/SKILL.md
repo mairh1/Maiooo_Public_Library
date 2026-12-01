@@ -5,7 +5,12 @@ description: 通用嵌入式单片机（MCU）固件架构设计规范与最佳�
 
 # 通用 MCU 裸机固件架构设计指南
 
-本规范提炼自高可靠性嵌入式工程实践，面向所有主流 32 位/8 位单片机（STM32、GD32、CH32、NXP、ESP 等裸机环境）。旨在解决裸机代码中常见的**“业务硬件强耦合”、“全局变量滥用”、“满屏阻塞延时”、“中断卡死整机”**等顽疾。
+本规范提炼自高可靠性嵌入式工程实践，面向主流单片机裸机环境（STM32、GD32、CH32、NXP、ESP 等）。旨在解决裸机代码中常见的**“业务硬件强耦合”、“全局变量滥用”、“满屏阻塞延时”、“中断卡死整机”**等顽疾。
+
+**适用范围与边界**：
+- 适用：ARM Cortex-M、RISC-V 等 32 位裸机固件的架构设计与代码评审；
+- 可用但有前提：8 位平台（AVR、8051 等）需按模板注释将 32 位共享变量读写降级为临界区实现；
+- 不适用：RTOS 任务模型、Linux 驱动模型及依赖动态内存/虚拟内存的富系统。
 
 ---
 
@@ -51,8 +56,9 @@ description: 通用嵌入式单片机（MCU）固件架构设计规范与最佳�
 │   ├── event_queue/          # 事件队列
 │   └── protocol/             # 通信解析协议栈
 │
-├── config/                   # 【Project 轨】工程配置头文件
-│   └── config_global.h       # 系统参数、全局宏定义、纯类型声明
+├── config/                   # 【Project 轨】工程配置头文件（平台无关，至少包含以下两个）
+│   ├── config_global.h       # 系统参数、全局宏定义、纯类型声明
+│   └── config_version.h      # 固件版本信息描述
 │
 └── docs/                     # 设计文档与硬件契约（引脚、时钟、内存映射）
 ```
@@ -70,7 +76,7 @@ description: 通用嵌入式单片机（MCU）固件架构设计规范与最佳�
    └──────┬──────┘      └──────┬───────┘
           ▼                    ▼
    ┌─────────────┐      ┌──────────────┐
-   │   driver    │      │  port 抽象接口│  (纯接口定义，不依赖具体芯片)
+   │   driver    │      │ 纯软件实现    │  (不依赖驱动与芯片)
    └──────┬──────┘      └──────────────┘
           ▼
    ┌─────────────┐
@@ -96,8 +102,8 @@ flowchart TD
 
     subgraph MainLoop ["后台主循环 while(1)"]
         SCHED -->|时间片触发| T1["周期任务 1 (按键扫描 10ms)"]
-        SCHED -->|时间片触发| T2["周期任务 2 (传感器采集 100ms)"]
-        EQ -->|拉取事件分发| EVT_DISPATCH["事件分发器 (Task_ProcessEvents)"]
+        SCHED -->|时间片触发| T2["周期任务 2 (传感器采集 200ms)"]
+        EQ -->|拉取事件分发| EVT_DISPATCH["事件分发器 (Task_EventDispatch)"]
         EVT_DISPATCH --> FSM["业务状态机 (FSM)"]
     end
 ```
@@ -113,20 +119,30 @@ flowchart TD
 外设驱动模块必须实现“逻辑”与“硬件”的剥离：
 
 ```c
-/* driver/uart/uart.h - 驱动公开接口 */
+/* driver/uart/uart_port.h - 底层操作接口（由 BSP 实现并注入） */
 typedef struct
 {
-    void *instance;                     /**< 外设寄存器基地址指针 */
-    int (*tx_byte)(void *inst, uint8_t ch);
-    int (*rx_byte)(void *inst, uint8_t *ch);
+    Drv_Status_t (*lowlevel_init)(void *inst);
+    Drv_Status_t (*tx_byte)(void *inst, uint8_t ch, uint32_t timeout_ticks);
+    Drv_Status_t (*rx_byte)(void *inst, uint8_t *ch, uint32_t timeout_ticks);
+} Uart_Port_Ops_t;
+
+/* driver/uart/uart.h - 驱动公开接口（控制块与操作集分离） */
+typedef struct
+{
+    void                   *instance;   /**< 外设寄存器基地址指针 */
+    const Uart_Port_Ops_t  *ops;        /**< 底层操作句柄 */
+    bool                    is_inited;  /**< 初始化标志 */
 } Uart_Driver_t;
 
-int  Uart_Init(Uart_Driver_t *driver);
-int  Uart_Send(Uart_Driver_t *driver, const uint8_t *data, uint16_t len, uint32_t timeout_ms);
-void Uart_HandleIrq(Uart_Driver_t *driver);
+Drv_Status_t Uart_Init(Uart_Driver_t *driver, void *instance, const Uart_Port_Ops_t *ops);
+Drv_Status_t Uart_Send(Uart_Driver_t *driver, const uint8_t *data, uint16_t len, uint32_t timeout_ticks);
+void         Uart_HandleIrq(Uart_Driver_t *driver);
 ```
 
-- 在 `bsp/` 中定义具体的引脚、波特率，并填充 `Uart_Driver_t` 实例；
+统一约定：错误码统一使用 `Drv_Status_t`（`0` 成功、负值失败，定义在 `driver/driver_status.h`，模板中给出等价定义）；类型命名 `<模块>_t`，操作集命名 `<模块>_Port_Ops_t`，函数命名 `<模块>_<动词>`。
+
+- 在 `bsp/` 中实现 `Uart_Port_Ops_t` 的各钩子（引脚、波特率、收发），填充 `Uart_Driver_t` 实例并调用 `Uart_Init`；
 - 当更换 MCU 芯片时，**只需重写 Port/BSP 绑定，所有外设驱动和上层业务逻辑 100% 复用**。
 
 ---
@@ -138,20 +154,20 @@ void Uart_HandleIrq(Uart_Driver_t *driver);
 /* 错误写法：死循环等待标志，硬件异常时整机卡死 */
 while (!(USART1->SR & USART_FLAG_TC));
 
-/* 正确写法：包含超时时限并向上报告错误 */
-uint32_t deadline = SysTick_GetTick() + TIMEOUT_MS;
+/* 正确写法：基于时间差判断，天然兼容 32 位 Tick 回绕 */
+uint32_t start_tick = Scheduler_GetTick();
 while (!(USART1->SR & USART_FLAG_TC))
 {
-    if (SysTick_GetTick() >= deadline)
+    if ((Scheduler_GetTick() - start_tick) >= TIMEOUT_MS)
     {
-        return ERR_TIMEOUT; /* 超时退出，由上层重试或降级告警 */
+        return DRV_ERR_TIMEOUT; /* 超时退出，由上层重试或降级告警 */
     }
 }
 ```
 
 ### 5.2 中断前后台安全交换
 - 中断与主循环共享的变量必须使用 `volatile` 修饰；
-- 复杂数据传输一律使用**单生产者单消费者（SPSC）无锁环形缓冲区（RingBuffer）**，避免关中断带来的系统抖动。
+- 复杂数据传输一律使用**单生产者单消费者（SPSC）环形缓冲区（RingBuffer）**，避免关中断带来的系统抖动；32 位平台配合 32 位索引可无锁实现，8 位平台需使用 8 位索引或临界区（见模板注释）。
 
 ---
 
@@ -163,4 +179,28 @@ while (!(USART1->SR & USART_FLAG_TC))
 - [Driver-Port 硬件解耦模式详解](references/driver-port.md)
 - [防御式编程与安全红线](references/safety-rules.md)
 - [通用时间片与事件调度器源码模板](templates/scheduler.h)
-- [无锁环形缓冲区源码模板](templates/ringbuffer.h)
+- [SPSC 环形缓冲区源码模板](templates/ringbuffer.h)
+- [通用外设驱动模板](templates/driver_template.h)
+- [系统配置头模板](templates/config_global.h)
+- [固件版本头模板](templates/config_version.h)
+
+---
+
+## 7. 编码约定（Project 轨）
+
+- **命名**：类型 `<模块>_t`，操作集 `<模块>_Port_Ops_t`，函数 `<模块>_<动词>`，宏全大写；全局对象以 `g_` 开头，模块内静态对象以 `s_` 开头。
+- **大括号**：统一 Allman 风格，左大括号独占一行。
+- **注释**：公共接口使用 Doxygen（`@file` / `@brief` / `@param` / `@return`），注释使用中文。
+- **错误码**：统一使用 `Drv_Status_t`（`0` 成功、负值失败），禁止用布尔返回值吞掉错误。
+- **编码**：UTF-8、LF 换行，禁止使用 VLA 等非 C99 标准特性。
+
+## 8. 验收自检清单
+
+- [ ] 采用两轨布局，Project 轨仅含 `app/`、`bsp/`、`driver/`、`middleware/`、`config/`、`docs/`；
+- [ ] `config/config_global.h` 与 `config/config_version.h` 均存在，且未包含任何硬件头文件；
+- [ ] 驱动层未包含 `bsp_*`，中间件未包含 `driver/`、`vendor/`；
+- [ ] 所有硬件等待循环均使用回绕安全的超时判断；
+- [ ] ISR 内无延时、无阻塞等待、无 `printf`/`malloc`/复杂运算；
+- [ ] 工程内无 `malloc`/`calloc`/`free`；
+- [ ] 周期任务均为非阻塞，长流程已拆分为状态机；
+- [ ] 跨中断共享变量已加 `volatile`，多字节数据使用 SPSC 环形缓冲区。

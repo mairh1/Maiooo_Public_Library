@@ -31,6 +31,9 @@ Drv_Status_t Device_Init(Device_Driver_t *driver, void *hw_instance, const Devic
 
 Drv_Status_t Device_Write(Device_Driver_t *driver, const uint8_t *data, uint16_t length, uint32_t timeout_ticks)
 {
+    uint32_t start_tick = 0;
+    bool     use_deadline;
+
     if (!driver || !driver->is_inited || !data || length == 0)
     {
         return DRV_ERR_PARAM;
@@ -41,9 +44,29 @@ Drv_Status_t Device_Write(Device_Driver_t *driver, const uint8_t *data, uint16_t
         return DRV_ERR_IO;
     }
 
+    use_deadline = (driver->ops->get_tick != 0);
+    if (use_deadline)
+    {
+        start_tick = driver->ops->get_tick();
+    }
+
     for (uint16_t i = 0; i < length; i++)
     {
-        Drv_Status_t status = driver->ops->send_byte(driver->hw_instance, data[i], timeout_ticks);
+        uint32_t per_byte_timeout = timeout_ticks;
+        Drv_Status_t status;
+
+        if (use_deadline)
+        {
+            uint32_t elapsed = driver->ops->get_tick() - start_tick;
+
+            if (elapsed >= timeout_ticks)
+            {
+                return DRV_ERR_TIMEOUT;
+            }
+            per_byte_timeout = timeout_ticks - elapsed;
+        }
+
+        status = driver->ops->send_byte(driver->hw_instance, data[i], per_byte_timeout);
         if (status != DRV_OK)
         {
             return status; /* 超时或硬件故障立即向上抛出错误 */
