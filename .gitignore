@@ -3,3 +3,6 @@
 
 # Mimosa 安全扫描产物
 .mimosa/
+
+# Pi 规划工作产物
+.pi/
