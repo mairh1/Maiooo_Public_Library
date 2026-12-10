@@ -2,7 +2,7 @@
 
 `mcu-universal-driver` skill 的参考文档：架构约束（C1–C10）见 [SKILL.md](../SKILL.md)，本文给出代码规范（S1–S5）的完整规则与 ❌/✅ 对照示例。示例取材自仓库项目真实代码，规则本身适用于任何 MCU 项目。本文为深度参考，与正文冲突时以正文为准。
 
-原架构类规则（include 方向、内部状态 static、分层依赖）不在此重复——已由架构约束覆盖：include 方向见 C2、模块内部状态见 C7、四层分层见 C1。
+原架构类规则（include 方向、内部状态 static、分层依赖）不在此重复——已由架构约束覆盖：include 方向见 C2、模块内部状态见 C7、分层见 C1。
 
 ## S1 命名
 
@@ -16,7 +16,7 @@
 | 宏 / 枚举值 | 全大写 | `LED_HW_COUNT` |
 | 类型（typedef） | 小写 snake_case + `_t` 后缀 | `led_state_t` |
 
-**驱动命名例外（重要）**：芯片 / 片上外设驱动的公共 API 与 io 契约函数一律用「模块前缀小写 snake_case」——如 `ina219_init()`、`ina219_io_read_reg()`，模块前缀为芯片型号小写；`Module_Function` 大写形式适用于应用 / 功能模块（`LED_Init()` 这类）。`_` 前缀私有头仅用于只被核心 `.c` include 的模块内部头（`_led_priv.h`）；五件套中的 `conf / regs / io` 头面向用户与移植者，不加 `_` 前缀。
+**驱动命名例外（重要）**：芯片 / 片上外设驱动的公共 API 与 io 契约函数一律用「模块前缀小写 snake_case」——如 `ina219_init()`、`ina219_io_read_reg()`，模块前缀为芯片型号小写；`Module_Function` 大写形式适用于应用 / 功能模块（`LED_Init()` 这类）。`_` 前缀私有头仅用于只被核心 `.c` include 的模块内部头（`_led_priv.h`）；`conf / regs / io` 头供用户或移植者使用，不加 `_` 前缀。
 
 ### S1.1 公有函数：`Module_Function`
 
@@ -258,7 +258,7 @@ extern "C"
 /**
  * @file    led.c
  * @brief   LED 驱动实现
- * @details 合并 HAL 层与状态机管理，基于 CH32L103 GPIO：
+ * @details 板载 LED 功能模块，使用 CH32L103 GPIO：
  *          - GPIO 初始化与硬件状态控制
  *          - 常亮、定时关闭、无限闪烁、指定次数闪烁
  * @note    依赖：led.h, _led_priv.h。不依赖任何 app/ 层头文件。
@@ -291,7 +291,7 @@ uint16_t blink_count_target;    /**< 目标闪烁次数（0 表示无限闪烁�
 
 ## S4 ISR 与共享数据
 
-### S4.1 ISR 内只做标志位 / 计数器更新
+### S4.1 ISR 工作和共享 tick
 
 ❌ ISR 内 printf / 延时，阻塞且不可重入：
 
@@ -304,20 +304,20 @@ TIM2_IRQHandler(void)
 }
 ```
 
-✅ ISR 只递增 volatile 计数，繁重工作留给主循环：
+✅ 在目标已保证整值读取，且此 ISR 为唯一写者时，可以使用如下计数方式：
 
 ```c
 void
 LED_TickIsr(void)
 {
-    s_led_system_tick++;     /* s_led_system_tick 声明为 volatile */
+    s_led_system_tick++;     /* 可见访问由目标保证，只有此处写入 */
 }
 ```
 
 ### S4.2 共享数据保护
 
-- ISR 与主循环共享的变量加 `volatile`
-- 多字节共享数据（缓冲区、结构体）读写进临界区，防撕裂
+- `volatile` 仅用于目标所需的可见访问。读写原子性、互斥和内存顺序由目标支持的原子操作或临界区保证。无法保证整值读取时，在读取路径使用覆盖写者的目标同步。
+- 共享缓冲区可由所有权交接保护。SPSC 须保证索引访问原子，并在发布 `head` 和 `tail` 前分别完成写入和读取。短临界区须覆盖所有竞争者并恢复原中断状态。
 
 ### S4.3 重命名强制顺序（违反会引入编译错误）
 
@@ -342,11 +342,6 @@ Grep 旧名列出全部引用点 → 逐处同步修改 → 再 Grep 旧名确�
 
 并告知用户：`.clang-format` 只能覆盖 S2 格式类规则；S1 命名、S3 注释、S4 ISR 与共享数据、S5 可读性是任何格式化工具都做不了的——这些正是需要 AI 按 skill 执行的部分。
 
-## 修复红线（不可越过）
+## 纯代码风格修复
 
-- 不改任何执行逻辑、运算、时序——只动标识符、空白、注释
-- 不删用户已有注释，只补充和修正
-- 中断向量名、`*_IRQHandler`、启动文件中注册的符号**绝对不改**
-- 以下厂商 / 第三方内容**任何情况都不修改**：官方外设库 / SDK（`Peripheral/`、`SDK/`、`Drivers/`、CMSIS）、内核支持 `Core/`、启动文件 `Startup/`、链接脚本 `Ld/`、`system_*.c/h` 与 `*_it.c`、IDE 工程文件（`.cproject` `.project` `.launch` 等）、构建输出目录、第三方库（看 LICENSE / README 判定）
-- 保持 LF 行尾，不引入 CRLF / BOM
-- 修复涉及行为语义时（如给等待循环加超时会改变返回路径），只标记问题不动手，说明理由留给用户决定
+按 [SKILL.md 的修复红线](../SKILL.md#修复红线不可越过) 保持行为、执行时序和外部注册符号。经明确授权的接口、行为、IRQ 或自有 BSP/HAL 变更按相应开发任务评估与验证。

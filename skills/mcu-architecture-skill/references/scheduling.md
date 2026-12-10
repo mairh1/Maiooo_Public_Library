@@ -13,68 +13,62 @@
 ## 2. 混合调度架构设计
 
 ### 2.1 任务时间片调度表
-时间片调度器通过静态任务数组管理周期任务，消耗极少 RAM（每个任务仅需约 8~12 字节）：
+调度器用静态任务表管理周期任务。模板在每趟主循环读取一次当前时间，迟到任务每趟至多运行一次，并从本趟时间重新计时。需要保持相位或补跑时应另外定义策略。
 
 ```c
-typedef struct
+static Sched_Task_t s_task_table[] =
 {
-    void (*task_func)(void);  /**< 任务函数指针 */
-    uint32_t interval_ms;     /**< 执行周期 (毫秒) */
-    uint32_t last_run_tick;   /**< 上次执行的时间戳 */
-} Task_Item_t;
-
-static Task_Item_t s_task_table[] = {
-    { Task_KeyScan,       10,  0 },  /* 10ms 扫描一次按键 */
-    { Task_SensorRead,   200,  0 },  /* 200ms 采集一次传感器数据 */
-    { Task_DisplayFlush,  50,  0 },  /* 50ms 刷新一次显示界面 */
-    { Task_EventDispatch,  0,  0 },  /* 0ms 表示每次循环都检查（事件队列处理） */
+    { Task_KeyScan,       10,  0 },
+    { Task_SensorRead,   200,  0 },
+    { Task_DisplayFlush,  50,  0 },
+    { Task_EventDispatch,  0,  0 },  /* 每趟检查事件 */
 };
 ```
 
 ### 2.2 事件队列（Event Queue）
-事件驱动负责在前台中断与后台任务之间搭起桥梁。
-中断处理函数（ISR）只负责创建事件并压入队列：
+
+[调度器模板](../templates/scheduler.h)默认有 16 个槽、15 个可用。事件按值复制，`param` 是 16 位。调用前应初始化，重置前停止 tick 与生产和消费。事件若引用另外的缓冲区，其寿命须单独约定。
+
+模板要求一个不可重入的生产者和一个消费者。验证索引原子性、写入与发布 `head` 的顺序及读完与发布 `tail` 的顺序。多个或可嵌套 ISR 可在短临界区串行化完整投递，覆盖所有投递者并恢复原中断状态，或将各 ISR 分到独立队列并明确消费顺序。多核或存在无法屏蔽的投递者时，单个核屏蔽普通 IRQ 无法提供互斥。
+
+以下板级与任务示意使用模板 API。溢出处理须适合 ISR，上报关键完成事件时应有可恢复的状态或计数。
 
 ```c
-typedef enum
+enum
 {
-    EVENT_NONE = 0,
-    EVENT_KEY_CLICK,
+    EVENT_KEY_CLICK = 1,
     EVENT_UART_PACKET_READY,
-    EVENT_BATTERY_LOW,
-} Event_Id_t;
+    APP_EVENT_BUDGET = 4, /* 项目按实测耗时选择 */
+};
 
-typedef struct
-{
-    Event_Id_t id;
-    uint32_t    param;  /**< 携带的简短参数（如按键键值、缓冲区长度） */
-} Event_t;
-```
-
-#### 中断中投递：
-```c
 void EXTI0_IRQHandler(void)
 {
-    EXTI_ClearFlag();
-    Event_t evt = { .id = EVENT_KEY_CLICK, .param = KEY_USER };
-    EventQueue_Post(&evt); // 极短耗时，立即退出中断
-}
-```
+    const Sched_Event_t event = { EVENT_KEY_CLICK, KEY_USER };
 
-#### 主循环中消费：
-```c
+    EXTI_ClearFlag();
+    if (!Scheduler_PostEvent(event))
+    {
+        Bsp_RecordEventOverflowFromIsr(event.id);
+    }
+}
+
 void Task_EventDispatch(void)
 {
-    Event_t evt;
-    while (EventQueue_Get(&evt))
+    Sched_Event_t event;
+
+    for (uint8_t handled = 0; handled < APP_EVENT_BUDGET; ++handled)
     {
-        switch (evt.id)
+        if (!Scheduler_GetEvent(&event))
+        {
+            break;
+        }
+        switch (event.id)
         {
             case EVENT_KEY_CLICK:
-                App_OnKeyClick(evt.param);
+                App_OnKeyClick(event.param);
                 break;
             case EVENT_UART_PACKET_READY:
-                App_OnUartPacket(evt.param);
+                App_OnUartPacket(event.param);
                 break;
             default:
                 break;
@@ -85,44 +79,53 @@ void Task_EventDispatch(void)
 
 ---
 
-## 3. 有限状态机（FSM）消灭长耗时
+## 3. 分步处理有等待的任务
 
-对于必须分步完成、且步骤间存在耗时的业务（如发 AT 指令等待回应、传感器上电等待稳定），**严禁在任务内使用 `delay`**，必须使用非阻塞状态机：
+转换等待可拆为下面的两步。同步子操作须有界且满足单趟任务预算。例子要求 32 位毫秒 tick 在等待期间推进，超时优先于同时观察到的就绪。存在停钟路径时，BSP 须提供能继续计时的来源，或由其他独立机制终止等待。
 
 ```c
 typedef enum
 {
     SENSOR_STATE_IDLE,
-    SENSOR_STATE_TRIGGER,
     SENSOR_STATE_WAITING_DATA,
 } SensorState_t;
 
 void Task_SensorRead(void)
 {
     static SensorState_t s_state = SENSOR_STATE_IDLE;
-    static uint32_t s_start_tick = 0;
+    static uint32_t s_start_tick;
 
     switch (s_state)
     {
         case SENSOR_STATE_IDLE:
-            Sensor_SendStartCommand();
-            s_start_tick = SysTick_GetTick();
-            s_state = SENSOR_STATE_WAITING_DATA;
+            if (Sensor_SendStartCommand())
+            {
+                s_start_tick = Scheduler_GetTick();
+                s_state = SENSOR_STATE_WAITING_DATA;
+            }
+            else
+            {
+                Sensor_HandleIoError();
+            }
             break;
 
         case SENSOR_STATE_WAITING_DATA:
-            if (Sensor_IsDataReady())
-            {
-                Sensor_ReadValue();
-                s_state = SENSOR_STATE_IDLE;
-            }
-            else if (SysTick_GetTick() - s_start_tick > 500) /* 500ms 超时 */
+            if ((uint32_t)(Scheduler_GetTick() - s_start_tick) >= 500)
             {
                 Sensor_HandleTimeout();
+                s_state = SENSOR_STATE_IDLE;
+            }
+            else if (Sensor_IsDataReady())
+            {
+                if (!Sensor_ReadValue())
+                {
+                    Sensor_HandleIoError();
+                }
                 s_state = SENSOR_STATE_IDLE;
             }
             break;
     }
 }
 ```
-通过状态机，当前任务每次检查仅需几十纳秒，未完成则直接让出 CPU，绝不拖累其他任务的执行。
+
+启动失败、读取失败或超时时，处理函数须依器件契约决定如何停止或隔离操作。进入空闲后再次启动的前提是上次操作已可安全交接。

@@ -1,7 +1,9 @@
 /**
  * @file    scheduler.h
  * @brief   轻量级时间片调度器与事件队列组件（通用裸机调度核心）
- * @note    支持周期任务时间片轮询，以及前后台事件驱动
+ * @note    事件队列只支持一个不可重入的生产者和一个消费者。ISR 与主循环之间
+ *          的索引原子性及两向发布顺序须按目标验证。多个或可嵌套生产者须串行化
+ *          投递或使用独立队列。tick 须有唯一写者和一致的读取方式。
  */
 
 #ifndef SCHEDULER_H
@@ -11,10 +13,11 @@
 #include <stdbool.h>
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
-/* 最大支持的事件队列深度 */
+/* 槽位数量。留一个空槽区分满与空，可存 SCHED_EVENT_QUEUE_SIZE - 1 个事件。 */
 #define SCHED_EVENT_QUEUE_SIZE   16
 
 /**
@@ -37,33 +40,35 @@ typedef struct
 } Sched_Task_t;
 
 /**
- * @brief 初始化调度器
- * @param tasks       任务表数组指针
+ * @brief 初始化调度器，并重置 tick 和事件队列
+ * @param tasks       可写任务表，须在调度期间保持有效。空指针表示无任务。
  * @param task_count  任务数量
+ * @note  初始化或重置前停止 tick、投递、消费和任务轮询。
  */
 void Scheduler_Init(Sched_Task_t *tasks, uint8_t task_count);
 
 /**
- * @brief 在 SysTick 1ms 中断中调用，维护系统时间基准
+ * @brief 每毫秒由唯一写者调用一次，维护系统时间基准
  */
 void Scheduler_TickInc(void);
 
 /**
- * @brief 获取系统从启动至今的毫秒数
+ * @brief 获取从初始化开始的毫秒计数，按 uint32_t 回绕
+ * @note  须保证整值读取。依赖其计时的场景还须保证 tick 推进和及时采样。
  */
 uint32_t Scheduler_GetTick(void);
 
 /**
- * @brief 向事件队列投递一个事件（可在 ISR 中安全调用）
+ * @brief 向事件队列投递事件（仅限已验证的单生产者上下文）
  * @param event 待投递事件
- * @return true 投递成功; false 队列已满
+ * @return true 投递成功; false 队列已满；调用者须处理丢事件
  */
 bool Scheduler_PostEvent(Sched_Event_t event);
 
 /**
  * @brief 从事件队列拉取一个事件进行消费
  * @param out_event 接收事件指针
- * @return true 成功获取; false 队列为空
+ * @return true 成功获取，false 表示队列为空或输出指针为空
  */
 bool Scheduler_GetEvent(Sched_Event_t *out_event);
 

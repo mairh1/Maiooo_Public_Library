@@ -13,13 +13,13 @@
   - `Startup/`：汇编启动文件；
   - `Peripheral/`：芯片标准外设库或 HAL 库；
   - `User/` 或工程根目录的默认入口文件。
-- **规则**：Vendor 轨文件**绝不随意做业务修改**，保持其原始命名与文件结构，只用作底层编译输入。
+- **规则**：项目引入的厂商代码保持原样，业务、板级组装和本项目对生成器的配置放在项目轨。原厂维护的 BSP/HAL 可以是项目自有实现，按维护责任区分。
 
 ### 1.2 Project 轨（项目自有轨）
 - 全小写命名规范，划分为 5 大职能域：
   - `app/`：应用程序业务层，按业务功能分目录（如 `app_sensor`、`app_ui`）；
   - `bsp/`：板级支持包，包括特定电路板的引脚映射（`bsp_pinmap.h`）、电源控制、板级外设挂载；
-  - `driver/`：外设驱动，按控制器独立分类（如 `driver/uart`、`driver/w25qxx`）；
+  - `driver/`：按组件归置外部器件协议核心或片上控制器，例如 `driver/uart`、`driver/w25qxx`。
   - `middleware/`：通用算法与数据结构，与具体硬件 0 关联（如环形队列、调度器、数据帧解包）；
   - `config/`：全局纯宏配置（宏定义、类型别名），不包含实际变量或可执行代码。
 
@@ -27,13 +27,15 @@
 
 ## 2. 单向分层包含规范
 
-为避免“循环包含（Circular Dependency）”和“层级倒置”，头文件包含必须严格遵守**单向依赖**：
+约束按代码职责应用。编译依赖指向下列接口，运行时通过契约调用已绑定的实现。
 
 ```text
-app/          -----> 可以包含 bsp/, middleware/, config/
-bsp/          -----> 可以包含 driver/, vendor/, config/
-driver/       -----> 可以包含 driver_port.h, vendor/, config/ (绝对禁止包含 bsp/)
-middleware/   -----> 只能包含自身抽象接口与 config/ (绝对禁止包含 driver/, bsp/, vendor/)
+app              → BSP、公开驱动 API、middleware、config
+BSP 组装         → 驱动 API、port 契约、平台绑定接口、config
+外部器件核心     → 自身 API、port 契约、驱动配置
+port 实现        → 同一 port 契约、片上控制器 API 或 Vendor SDK、配置
+片上控制器实现   → 芯片头、寄存器接口或 Vendor SDK、配置
+middleware       → 自身抽象接口和 config
 ```
 
 ### 常见违规与整改方案：
