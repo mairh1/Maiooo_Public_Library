@@ -50,15 +50,35 @@ Drv_Status_t Device_Write(Device_Driver_t *driver, const uint8_t *data, uint16_t
         return DRV_ERR_NOT_SUPPORTED;
     }
 
+    const Device_Port_Ops_t *ops = driver->ops;
+    const bool use_deadline = ops->get_tick != NULL;
+    const uint32_t start_tick = use_deadline ? ops->get_tick() : 0;
+
     for (uint16_t i = 0; i < length; i++)
     {
-        Drv_Status_t status = driver->ops->send_byte(driver->hw_instance, data[i], timeout_ticks);
+        uint32_t byte_budget = timeout_ticks;
+
+        if (use_deadline)
+        {
+            const uint32_t elapsed = (uint32_t)(ops->get_tick() - start_tick);
+            if (elapsed >= timeout_ticks)
+            {
+                return DRV_ERR_TIMEOUT;
+            }
+            byte_budget -= elapsed;
+        }
+
+        const Drv_Status_t status = ops->send_byte(driver->hw_instance, data[i], byte_budget);
         if (status != DRV_OK)
         {
-            return status; /* 超时或硬件故障立即向上抛出错误 */
+            return status;
         }
     }
 
+    if (use_deadline && (uint32_t)(ops->get_tick() - start_tick) >= timeout_ticks)
+    {
+        return DRV_ERR_TIMEOUT;
+    }
     return DRV_OK;
 }
 

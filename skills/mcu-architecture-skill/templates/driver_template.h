@@ -30,15 +30,19 @@ typedef enum
 
 /**
  * @brief 外设底层 Port 操作接口（由 BSP 实现或注入）
- * @note  lowlevel_init 可省略。失败时由该钩子逆序回滚本次取得的资源，
+ * @note  Device 为模块前缀占位符。lowlevel_init 可省略，失败时由该钩子
+ *        逆序回滚本次取得的资源，
  *        保留其他实例正在使用的资源。send_byte 必须有界，0 表示不等待。
  *        DRV_OK 表示外设已接受当前字节。更强的完成保证由 port 明确约定。
+ *        get_tick 可省略。启用整包时限时，它必须提供持续推进、可整值读取的
+ *        32 位毫秒 tick。send_byte 使用同一单位并遵守传入的剩余等待预算。
  */
 typedef struct
 {
     Drv_Status_t (*lowlevel_init)(void *hw_inst);
     Drv_Status_t (*send_byte)(void *hw_inst, uint8_t byte, uint32_t timeout_ticks);
     Drv_Status_t (*recv_byte)(void *hw_inst, uint8_t *byte, uint32_t timeout_ticks);
+    uint32_t     (*get_tick)(void);
 } Device_Port_Ops_t;
 
 /**
@@ -62,11 +66,15 @@ typedef struct
 Drv_Status_t Device_Init(Device_Driver_t *driver, void *hw_instance, const Device_Port_Ops_t *ops);
 
 /**
- * @brief 逐字节发送；timeout_ticks 是每个字节的等待上限，不是整包截止时间
- * @note  普通上下文同步调用。data 在调用返回后可复用。DRV_OK 表示所有字节
- *        已被外设接受。总耗时随 length 增长，整包时限或线路发送完成须另订契约。
- *        失败可能已提交部分数据，本示例不返回进度，重试前须判断副作用。
- *        共享总线上仅在外部已保证所需事务互斥及片选边界时使用。
+ * @brief 在普通上下文同步发送
+ * @param timeout_ticks 未提供 get_tick 时为每字节等待预算，0 表示逐字节尝试且不等待。
+ *        提供 get_tick 时为整包预算（ms），每字节仅获剩余预算，0 表示立即超时。
+ * @note  整包模式要求整个调用期间 tick 持续推进，并在一个完整计数周期内检查。
+ *        可能停钟时须使用独立时钟；只需限制单字节等待时可选择逐字节模式。
+ *        data 在返回后可复用。DRV_OK 表示所有字节已被外设接受。整包模式下
+ *        若在截止时或之后才确认最后一字节被接受，仍返回 DRV_ERR_TIMEOUT。
+ *        失败可能已提交数据。本示例不返回进度，也不等待线路发送完成。
+ *        共享总线上须由调用方或 port 保证完整事务的互斥与片选边界。
  */
 Drv_Status_t Device_Write(Device_Driver_t *driver, const uint8_t *data, uint16_t length,
                           uint32_t timeout_ticks);

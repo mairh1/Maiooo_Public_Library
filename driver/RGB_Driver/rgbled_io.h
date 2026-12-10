@@ -55,7 +55,8 @@ typedef int (*rgbled_io_latch_fn_t)(void *io_ctx, uint32_t delay_us);
  * @param io_ctx 调用方总线上下文，原样透传。
  * @note 仅在多实例共享同一物理发送通道时需要；整个 rgbled_show()
  *       期间持有，须与 unlock 成对实现且临界区尽量短（含全部 write
- *       与 latch，即完整一帧）。线程上下文调用。
+ *       与 latch，即完整一帧）。只填 lock 而 unlock 为 NULL（或反之）
+ *       时 rgbled_init() 返回 RGBLED_ERR_PARAM。线程上下文调用。
  */
 typedef void (*rgbled_io_lock_fn_t)(void *io_ctx);
 

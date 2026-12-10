@@ -23,6 +23,8 @@ static Sched_Task_t s_task_table[] =
     { Task_DisplayFlush,  50,  0 },
     { Task_EventDispatch,  0,  0 },  /* 每趟检查事件 */
 };
+
+#define TASK_COUNT (sizeof(s_task_table) / sizeof(s_task_table[0]))
 ```
 
 ### 2.2 事件队列（Event Queue）
@@ -74,6 +76,36 @@ void Task_EventDispatch(void)
                 break;
         }
     }
+}
+```
+
+---
+
+### 2.3 主循环最小接线
+
+把任务表、事件分发和下列入口放在同一示例文件中。任务数须在 `uint8_t` 范围内。BSP 先配置板级时钟和引脚，在调度器和事件上下文就绪后启用 tick 和投递中断。已有启动文件提供 IRQ 入口时，把调用接入项目拥有的处理函数。
+
+```c
+#include "scheduler.h"
+
+extern void Bsp_Init(void);
+extern void Bsp_StartSchedulerInterrupts(void);
+
+int main(void)
+{
+    Bsp_Init();
+    Scheduler_Init(s_task_table, (uint8_t)TASK_COUNT);
+    Bsp_StartSchedulerInterrupts();
+
+    for (;;)
+    {
+        Scheduler_Run();
+    }
+}
+
+void SysTick_Handler(void)
+{
+    Scheduler_TickInc();
 }
 ```
 

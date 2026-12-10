@@ -8,8 +8,8 @@
  * @note    仅依赖 rgbled.h（含 rgbled_conf.h/rgbled_io.h）与 C99 固定
  *          宽度类型头；全部 API 运行于线程上下文，禁止在 ISR 中调用。
  * @author  Maiooo
- * @version 1.1.0
- * @date    2026-08-29
+ * @version 1.2.0
+ * @date    2026-11-27
  */
 
 #include "rgbled.h"
@@ -62,7 +62,8 @@ rgbled_result_t rgbled_init(rgbled_dev_t *dev, rgbled_color_t *pixels,
                             void *io_ctx)
 {
     if ((dev == NULL) || (pixels == NULL) || (count == 0U) ||
-        (io == NULL) || (io->write == NULL))
+        (io == NULL) || (io->write == NULL) ||
+        ((io->lock == NULL) != (io->unlock == NULL)))
     {
         return RGBLED_ERR_PARAM;
     }
@@ -94,6 +95,8 @@ rgbled_result_t rgbled_deinit(rgbled_dev_t *dev)
     dev->effect_enabled = 0U;
     dev->effect = NULL;
     dev->effect_ctx = NULL;
+    dev->brightness = 255U;
+    dev->last_io_error = RGBLED_IO_OK;
     return RGBLED_OK;
 }
 

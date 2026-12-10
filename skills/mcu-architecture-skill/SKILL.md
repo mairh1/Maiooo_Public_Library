@@ -5,7 +5,7 @@ description: 面向 STM32、GD32、CH32 等裸机 MCU 的固件整体架构设�
 
 # 通用 MCU 裸机固件架构设计指南
 
-本规范提炼自高可靠性嵌入式工程实践，面向所有主流 32 位/8 位单片机（STM32、GD32、CH32、NXP、ESP 等裸机环境）。旨在解决裸机代码中常见的**“业务硬件强耦合”、“全局变量滥用”、“满屏阻塞延时”、“中断卡死整机”**等顽疾。
+本规范用于 ARM Cortex-M、RISC-V 等 MCU 的裸机固件架构和评审，也可用于原厂 SoC BSP/HAL 的相关系统边界。8 位等目标迁移前应核对共享访问宽度、编译器和中断模型，再选择合适的索引类型或短临界区。RTOS 调度及 Linux 驱动模型使用各自的平台规范。
 
 ---
 
@@ -51,8 +51,9 @@ description: 面向 STM32、GD32、CH32 等裸机 MCU 的固件整体架构设�
 │   ├── event_queue/          # 事件队列
 │   └── protocol/             # 通信解析协议栈
 │
-├── config/                   # 【Project 轨】工程配置头文件
-│   └── config_global.h       # 系统参数、全局宏定义、纯类型声明
+├── config/                   # 【Project 轨】平台无关的工程配置
+│   ├── config_global.h       # 系统参数、全局宏定义、纯类型声明
+│   └── config_version.h      # 固件版本与构建信息
 │
 └── docs/                     # 设计文档与硬件契约（引脚、时钟、内存映射）
 ```
@@ -87,8 +88,8 @@ flowchart TD
 
     subgraph MainLoop ["后台主循环 while(1)"]
         SCHED -->|时间片触发| T1["周期任务 1 (按键扫描 10ms)"]
-        SCHED -->|时间片触发| T2["周期任务 2 (传感器采集 100ms)"]
-        EQ -->|拉取事件分发| EVT_DISPATCH["事件分发器 (Task_ProcessEvents)"]
+        SCHED -->|时间片触发| T2["周期任务 2 (传感器采集 200ms)"]
+        EQ -->|拉取事件分发| EVT_DISPATCH["事件分发器 (Task_EventDispatch)"]
         EVT_DISPATCH --> FSM["业务状态机 (FSM)"]
     end
 ```
@@ -106,6 +107,7 @@ flowchart TD
 - 外部 I²C/SPI 器件实例分别持有地址或 CS 与协议状态，共享总线服务按完整事务仲裁。更换平台后，先检查时序、能力、资源和完成语义。契约无法满足时，允许修改契约或核心并验证影响。
 - 片上 UART、Flash 等控制器可保留芯片专属实现。轮询、中断、DMA 可在编译期、初始化期或运行时选择。共用 API 前先定义各方式的完成时点、缓冲区所有权和失败收尾。
 - [Driver-Port 示例](references/driver-port.md)给出板级组装和事务边界。[架构决策参考](references/architecture-boundaries.md)覆盖系统级资源与异步契约。
+- UART 同步实现可从 [Driver-Port 模板](templates/driver_template.h)起步，将占位类型替换为 `Uart_Port_Ops_t` 和 `Uart_Driver_t`，由 BSP 注入板级操作。中断与 DMA 按各自的完成语义定义入口。
 
 ---
 
@@ -114,6 +116,8 @@ flowchart TD
 ### 5.1 硬件等待必须有界
 
 [等待示例](references/safety-rules.md)给出双重退出条件。回绕时间按计数器实际位宽作无符号差值，并在发生不可区分的完整周期以前检查。说明计时源的单位、采样和推进条件。tick 停止时使用独立且可验证的上界。超时后按契约终止或隔离硬件操作，并明确错误传播与恢复权限。
+
+[同步发送模板](templates/driver_template.h)中，未绑定 `get_tick` 时，`timeout_ticks` 是每字节预算，适用于允许总耗时随长度增长的操作。需要整包截止时间且在调用期间有可靠毫秒 tick 时，绑定 `get_tick`，每字节只获得剩余预算。两种用法都须保证底层等待有界。
 
 ### 5.2 中断前后台安全交换
 
@@ -133,3 +137,19 @@ flowchart TD
 - [SPSC 环形缓冲区模板](templates/ringbuffer.h)
 - [Driver-Port 同步发送模板接口](templates/driver_template.h)与[实现](templates/driver_template.c)
 - [资源生命周期与架构决策](references/architecture-boundaries.md)，用于 SoC BSP、共享资源、异步或安全边界。
+- [系统配置头模板](templates/config_global.h)与[固件版本头模板](templates/config_version.h)。
+
+---
+
+## 7. 编码约定（Project 轨）
+
+- 架构模板沿用 `<模块>_<动词>` 函数、`<模块>_t` 类型、`<模块>_Port_Ops_t` 操作集、全大写宏、`g_` 全局对象和 `s_` 文件内静态对象。有现成驱动命名规范时按对应项目接口约定。
+- 使用 Allman 大括号、中文 Doxygen、UTF-8 与 LF。可移植模板使用目标支持的标准 C 类型和语法，避免 VLA。
+- 返回操作状态的项目接口可共用 `Drv_Status_t`，以 0 表示成功、负值表示需处理的失败。布尔值可表示单纯的成功投递或有无数据。
+
+## 8. 验收自检清单
+
+- [ ] 核对两轨所有权、两个平台无关配置头，以及驱动、BSP 和中间件的编译依赖。
+- [ ] 验证硬件等待回绕与停钟退出，明确发送预算是逐字节还是整包，以及超时后的资源状态。
+- [ ] 核对 ISR 执行上界、共享访问原子性、队列生产者模型、发布顺序和满队列处理。
+- [ ] 按需求验证事件消费预算、低功耗、内存预算以及共享资源回滚。区分主机测试与目标板实测。

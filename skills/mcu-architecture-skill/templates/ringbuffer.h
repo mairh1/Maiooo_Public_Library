@@ -28,14 +28,18 @@ typedef struct
 
 /**
  * @brief 初始化环形缓冲区，调用方须先停止生产和消费
- * @note  rb 须非空。storage 至少有 capacity 字节，在使用期间保持有效。
- *        有效容量为 capacity - 1。空 storage 或 capacity 小于 2 时置为空队列，
- *        不接受写入。使用其它函数前必须完成初始化。
+ * @note  storage 至少有 capacity 字节，在使用期间保持有效。
+ *        有效容量为 capacity - 1。空 rb 不执行操作，空 storage 或 capacity
+ *        小于 2 时禁用队列。有效实例须先初始化。
  */
 static inline void RingBuffer_Init(RingBuffer_t *rb, uint8_t *storage, uint32_t capacity)
 {
-    rb->buffer = storage;
+    if (rb == NULL)
+    {
+        return;
+    }
     rb->capacity = storage != NULL && capacity >= 2 ? capacity : 0;
+    rb->buffer = rb->capacity != 0 ? storage : NULL;
     rb->head = 0;
     rb->tail = 0;
 }
@@ -46,6 +50,10 @@ static inline void RingBuffer_Init(RingBuffer_t *rb, uint8_t *storage, uint32_t 
  */
 static inline uint32_t RingBuffer_GetUsed(const RingBuffer_t *rb)
 {
+    if (rb == NULL || rb->capacity < 2)
+    {
+        return 0;
+    }
     uint32_t head = rb->head;
     uint32_t tail = rb->tail;
     if (head >= tail)
@@ -60,7 +68,7 @@ static inline uint32_t RingBuffer_GetUsed(const RingBuffer_t *rb)
  */
 static inline uint32_t RingBuffer_GetFree(const RingBuffer_t *rb)
 {
-    if (rb->capacity == 0)
+    if (rb == NULL || rb->capacity < 2)
     {
         return 0;
     }
@@ -72,7 +80,7 @@ static inline uint32_t RingBuffer_GetFree(const RingBuffer_t *rb)
  */
 static inline bool RingBuffer_Put(RingBuffer_t *rb, uint8_t byte)
 {
-    if (rb->capacity == 0)
+    if (rb == NULL || rb->buffer == NULL || rb->capacity < 2)
     {
         return false;
     }
@@ -87,11 +95,15 @@ static inline bool RingBuffer_Put(RingBuffer_t *rb, uint8_t byte)
 }
 
 /**
- * @brief 弹出单个字节，byte 须指向有效的输出对象
+ * @brief 弹出单个字节，空输出指针返回 false 并保留队头
  */
 static inline bool RingBuffer_Get(RingBuffer_t *rb, uint8_t *byte)
 {
-    if (rb->capacity == 0 || rb->head == rb->tail)
+    if (rb == NULL || byte == NULL || rb->buffer == NULL || rb->capacity < 2)
+    {
+        return false;
+    }
+    if (rb->head == rb->tail)
     {
         return false; /* 空 */
     }

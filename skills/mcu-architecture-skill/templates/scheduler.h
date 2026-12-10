@@ -48,7 +48,7 @@ typedef struct
 void Scheduler_Init(Sched_Task_t *tasks, uint8_t task_count);
 
 /**
- * @brief 每毫秒由唯一写者调用一次，维护系统时间基准
+ * @brief 由唯一写者每毫秒调用一次，例如已配置好的 SysTick ISR
  */
 void Scheduler_TickInc(void);
 
@@ -61,7 +61,7 @@ uint32_t Scheduler_GetTick(void);
 /**
  * @brief 向事件队列投递事件（仅限已验证的单生产者上下文）
  * @param event 待投递事件
- * @return true 投递成功; false 队列已满；调用者须处理丢事件
+ * @return true 投递成功。队列满时返回 false，拒绝新事件并保留已入队事件。
  */
 bool Scheduler_PostEvent(Sched_Event_t event);
 

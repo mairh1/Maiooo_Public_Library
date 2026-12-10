@@ -47,7 +47,7 @@ bool Scheduler_PostEvent(Sched_Event_t event)
     uint8_t next_head = (s_eq_head + 1) % SCHED_EVENT_QUEUE_SIZE;
     if (next_head == s_eq_tail)
     {
-        return false; /* 队列已满 */
+        return false; /* 队列已满，拒绝新事件 */
     }
 
     s_event_queue[s_eq_head] = event;

@@ -21,7 +21,8 @@
   - `bsp/`：板级支持包，包括特定电路板的引脚映射（`bsp_pinmap.h`）、电源控制、板级外设挂载；
   - `driver/`：按组件归置外部器件协议核心或片上控制器，例如 `driver/uart`、`driver/w25qxx`。
   - `middleware/`：通用算法与数据结构，与具体硬件 0 关联（如环形队列、调度器、数据帧解包）；
-  - `config/`：全局纯宏配置（宏定义、类型别名），不包含实际变量或可执行代码。
+  - `config/`：放置[系统参数、宏和纯类型声明](../templates/config_global.h)，以及[固件版本和构建信息](../templates/config_version.h)。本项目使用 `config_global.h` 与 `config_version.h`。
+  - 配置头保持平台无关，可包含标准 C 头。引脚、寄存器和 SDK 头由 BSP 或平台实现包含。配置头只声明类型或定义宏。
 
 ---
 
